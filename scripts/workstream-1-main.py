@@ -231,7 +231,7 @@ def main():
 
     table.to_csv(f"{REMOTE_DRIVE}/{config['run_id']}/3-analysis/accuracy-table.csv", index=False)
     logging.info("Table (replacing figure 3) created and saved as CSV.")
-    
+
     table_new = pd.DataFrame({column: table.apply(
         lambda row: (
             f"{row[f'{column}_mean']} "
@@ -241,9 +241,10 @@ def main():
             )
     table_new.insert(0, 'FFT', table['fft_id'])
     table_new.insert(0, 'dynamic', table['Dynamic'])
-
-    table_new.to_latex("docs/manuscript/tables/accuracies.tex", index=False, escape=True)
-    logging.info("Latex table (replacing figure 3) created and saved.")
+    
+# Unindent to save results to manuscript folder
+#    table_new.to_latex("docs/manuscript/tables/accuracies.tex", index=False, escape=True)
+#    logging.info("Latex table (replacing figure 3) created and saved.")
         
   #----------------- Fig 4 --------------------------
   

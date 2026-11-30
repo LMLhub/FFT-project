@@ -329,6 +329,7 @@ class Experiment:
         reference_id: str,
         run_no: int = None,
         importance_weighted: bool = False,
+        half_credit_for_random: bool = False,
     ) -> np.ndarray:
         """Return one decision accuracy per participant against a reference FFT.
 
@@ -347,6 +348,11 @@ class Experiment:
         [-1, 1] to [0, 1]. Thus 0 is complete disagreement, 0.5 is the random
         baseline, and 1 is complete agreement, directly matching the scale of
         ordinary accuracy. A participant with zero total weight receives 0.5.
+
+        With ``half_credit_for_random=True``, any decision earns 0.5 when the
+        evaluated FFT's recorded cue usage exceeds its number of cues.
+        The same credit is used for weighted accuracy. If a run has no
+        ``cues_used`` column, print a message and score its choices as nonrandom.
         """
         if "participant_id" not in self.gamble_data.columns:
             raise ValueError("Participant accuracy requires a 'participant_id' column in gamble data.")
@@ -423,7 +429,22 @@ class Experiment:
             def participant_sums(values):
                 return values.groupby(participant_ids, sort=False).sum().reindex(participants, fill_value=0)
 
-            decisions_match = fft_decisions == reference_decisions
+            match_credit = (fft_decisions == reference_decisions).astype(float)
+            if half_credit_for_random:
+                cues_used_column = (fft_id, run, "cues_used")
+                if cues_used_column not in self.results.columns:
+                    print(
+                        f"No 'cues_used' column for FFT '{fft_id}' run {run}. "
+                        "Assuming no choices were random."
+                    )
+                else:
+                    fft = FFT.FFT_registry.get(fft_id)
+                    if fft is None:
+                        raise ValueError(f"Cannot determine the number of cues for FFT '{fft_id}'.")
+                    # The FFT records an extra cue when it falls back to a random choice.
+                    random_choices = self.results[cues_used_column] > len(fft.cues)
+                    match_credit = match_credit.mask(random_choices, 0.5)
+
             if importance_weighted:
                 run_weights = importance_weights.reindex(fft_decisions.index)
                 if run_weights.isna().any():
@@ -431,11 +452,12 @@ class Experiment:
                         "Gamble data and result rows must have matching indices for "
                         "importance-weighted accuracy."
                     )
-                signed_matches = np.where(decisions_match, 1.0, -1.0)
+                # Convert credits of 0, 0.5, and 1 to signed scores of -1, 0, and 1.
+                signed_matches = 2.0 * match_credit - 1.0
                 weighted_points += participant_sums(signed_matches * run_weights)
                 total_importance_weight += participant_sums(run_weights)
             else:
-                correct_decisions += participant_sums(decisions_match)
+                correct_decisions += participant_sums(match_credit)
             number_of_decisions += participant_sums(pd.Series(1, index=fft_decisions.index))
 
         if participants.empty or (number_of_decisions == 0).any():
