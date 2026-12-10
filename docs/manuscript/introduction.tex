@@ -1,5 +1,79 @@
-% Please remember only one sentence per line!
 \section{Introduction}
-% TODO: Write the introduction.
-Dorem ipsum dolor sit amet, consectetur adipiscing elit.
-Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. 
+
+The Copenhagen experiment was designed to investigate how risk preferences vary with wealth dynamics~\cite{meder_2021_ergodicity_breaking_experiment,skjold_2026_ergodicity_transformations}.
+The experiment consisted of two sessions, one with additive and one with multiplicative dynamics, and each session used a different set of nine abstract images~\cite{skjold_2026_ergodicity_transformations}.
+Under additive dynamics, each image changed wealth by a fixed amount, and under multiplicative dynamics, by a fixed percentage.
+In each trial, participants chose between a left and a right gamble, each consisting of two of these images.
+A fair coin toss determined which image of the chosen gamble was applied to their wealth.
+Time-average growth-rate maximisation predicts risk neutrality under additive dynamics and risk aversion under multiplicative dynamics~\cite{peters_2016_gamble_dynamics,peters_2019_ergodicity_problem}.
+Participants' choices were broadly consistent with this predicted shift.
+This was interpreted as evidence that participants adapted their risk taking to the dynamics~\cite{meder_2021_ergodicity_breaking_experiment,skjold_2026_ergodicity_transformations}.
+
+However, the experiment shows which gambles participants chose, but not how they made these choices.
+Several features of the experiment would have made a calculation of growth rates difficult.
+Participants were not told how much each image changed their wealth.
+They learned it only by watching their wealth change after each image appeared~\cite{skjold_2026_ergodicity_transformations}.
+Under multiplicative dynamics, the same image changed wealth by a different amount depending on current wealth.
+Each choice had to be made within 2.2~seconds after both gambles appeared on screen.
+If participants did not respond in time, the worst image was applied to their wealth~\cite{skjold_2026_ergodicity_transformations}.
+This leaves little time to calculate growth rates.
+Even without time pressure, people find multiplicative growth hard to judge and often treat it as if it were linear~\cite{ensthaler_2018_hidden_skewness_compounding}.
+
+At the same time, fast choices are not necessarily worse choices.
+Vanhoyweghen et al.~\cite{vanhoyweghen_2022_ergodicity_time_pressure} found that, under multiplicative dynamics, participants under perceived time pressure picked the growth-optimal gamble more often than participants without time pressure.
+This suggests that simple rules, rather than explicit calculations, may also underlie the choices in the Copenhagen experiment~\cite{gigerenzer_2011_heuristics_review}.
+We therefore ask which simple rules could describe the choices participants made, and how close these rules come to growth-rate maximisation.
+
+Fast-and-frugal trees (FFTs) are one class of such simple rules~\cite{martignon_2008_categorization_ffts,luan_2011_signal_detection_ffts}.
+An FFT examines one feature of the gambles at a time, in a fixed order.
+At each step, it either makes a choice or moves on to the next feature.
+If none of the features distinguishes between the gambles, the rule chooses at random.
+An FFT thus specifies which information a rule uses, in which order, and when it stops~\cite{martignon_2022_fft_construction,phillips_2017_fftrees_toolbox}.
+Many simple rules for the gambles in the Copenhagen experiment take this form.
+Some of them rely only on the ranking of the images.
+For example, one rule we test avoids the gamble containing the worst image if that image appears in only one of the two gambles (avoid the worst).
+Another gives each image a number from 1 for the worst to 9 for the best.
+It then adds up the two numbers of each gamble and favours the gamble with the higher total (sum of ranks).
+Other rules rely only on whether an image increases or decreases wealth, such as a rule that counts how many images in each gamble increase wealth and favours the gamble with the higher count (positive signs).
+The priority heuristic, which was developed to describe choices between gambles, can also be written as an FFT~\cite{brandstaetter_2006_priority_heuristic}.
+For gambles with gains, it first compares the worst outcomes of the two gambles, then their probabilities, and finally the best outcomes.
+It chooses as soon as one of these comparisons shows a sufficiently large difference.
+In the Copenhagen experiment, every outcome has a probability of 50\%, so the second step cannot decide between the gambles.
+We therefore test two adaptations that omit this step (priority heuristic and priority heuristic, no loss).
+They differ in how they treat losses, and we chose the threshold of their first step separately for each dynamic.
+
+We use the data of Skjold et al.~\cite{skjold_2026_ergodicity_transformations}, in which 58 participants completed 160 decision trials under each dynamic.
+We apply each rule to the gambles participants faced and evaluate its choices in three ways.
+First, we compare them with participants' choices and measure how often a rule picks the same gamble as the participant.
+Second, we compare them with the choices that maximise the time-average growth rate of wealth.
+The accuracy of a rule is the share of trials in which it selects the growth-optimal gamble.
+Choosing the other gamble costs little growth when the two gambles have almost the same growth rate, and much when their growth rates differ strongly.
+We therefore also compute an importance-weighted accuracy, which weights each trial by the difference in growth rate between the two gambles.
+Third, we determine for each rule and dynamic which degree of risk aversion best reproduces its choices, and compare it with the degree that best reproduces participants' choices.
+
+The results show that FFTs differ widely in how well they match participants' choices and how close they come to growth-rate maximisation.
+Rules that only consider whether a gamble contains the worst or the best image, such as avoid the worst and prefer the best, perform worst.
+They match 47--51\% of participants' choices and choose the growth-optimal gamble in 48--55\% of trials.
+They also do not reproduce participants' risk aversion.
+Avoiding the worst image makes a rule appear far more risk averse than participants, while favouring the best image makes it appear risk seeking.
+The rule that favours the gamble with more images that increase wealth (positive signs) does better.
+It matches 61--64\% of participants' choices and chooses the growth-optimal gamble in 64--69\% of trials.
+Its choices, like those of participants, are best described by greater risk aversion under multiplicative than under additive dynamics, even though the rule does not take the dynamics into account.
+The two adapted priority heuristics (priority heuristic and priority heuristic, no loss) come closer to growth-rate maximisation.
+They choose the growth-optimal gamble in 83--86\% of trials under additive and 79--81\% under multiplicative dynamics, more often than participants themselves.
+Their importance-weighted accuracy is higher, at 95--97\% and 89--93\%, so their wrong choices occur mainly in trials in which the two gambles have similar growth rates.
+The sum-of-ranks rule always selects the growth-optimal gamble when the totals of the two gambles differ, and otherwise chooses at random.
+It thus chooses the growth-optimal gamble in 86\% of trials under additive and 85\% under multiplicative dynamics, with an importance-weighted accuracy of 96\% under both.
+Under additive dynamics, this is about as often as the better of the two adapted priority heuristics, and under multiplicative dynamics more often.
+However, these rules match participants' choices about as often as growth-rate maximisation.
+The adapted priority heuristics match 63--67\% and the sum-of-ranks rule 65--67\% of these choices, in five of six cases slightly fewer than growth-rate maximisation with 66--67\%.
+Overall, rules that come closer to growth-rate maximisation also tend to describe participants' choices better, but none of them describes these choices clearly better than growth-rate maximisation itself.
+
+We contribute to two strands of literature.
+In ergodicity economics, experiments have tested whether choices are consistent with growth-rate maximisation~\cite{meder_2021_ergodicity_breaking_experiment,skjold_2026_ergodicity_transformations,vanhoyweghen_2022_ergodicity_time_pressure}.
+Our results show that largely growth-optimal choices can arise without any calculation of growth rates.
+Moreover, the shift towards greater risk aversion under multiplicative dynamics also emerges from a rule that does not take the dynamics into account (positive signs).
+Such a shift is therefore compatible with applying the same decision rule under both dynamics, and does not by itself show that participants adapted to the dynamics.
+Research on heuristics asks in which environments simple rules work well~\cite{gigerenzer_2009_homo_heuristicus,gigerenzer_2011_heuristics_review}.
+The Copenhagen experiment offers a controlled setting for this question, as the two dynamics share the same choice format and the growth rates of both gambles can be calculated in every trial.
+In this setting, a rule that uses only the ranking of the images comes close to growth-rate maximisation under both dynamics.
