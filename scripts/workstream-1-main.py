@@ -1,290 +1,291 @@
 #!/usr/bin/env python3
-"""
-FFT Project - Workstream 1 Main Script
-"""
-import sys
+"""Run the Workstream 1 analysis on the experimental gambles."""
+
 import logging
+import sys
 from pathlib import Path
+from textwrap import fill
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-
-from fft_project.simulation_gamble_data import simulate_gamble_data
-from fft_project.config import read_dotenv, parse_args, read_config_file, setup_logging
-from fft_project.config import setup_run_id, setup_output_folders, save_config
-from fft_project.simulation_gamble_data import simulate_gamble_data
-
-import pandas as pd
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+
+from fft_project.analysis_compare import (
+    accuracy_table,
+    growth_rate_accuracies,
+    participant_accuracy_coordinates,
+    participant_eta_profiles,
+    plot_participant_accuracy_comparison,
+)
+from fft_project.config import (
+    parse_args,
+    read_config_file,
+    read_dotenv,
+    save_config,
+    setup_logging,
+    setup_output_folders,
+    setup_run_id,
+)
+from fft_project.create_cues_ffts import create_cues_ffts
 from fft_project.decision_class import FFT
 from fft_project.experiment_class import Experiment
-
-from fft_project.simulation_gamble_data import simulate_gamble_data
-from fft_project.create_cues_ffts import create_cues_ffts
 from fft_project.prepare_experimental_data import prepare_experimental_data
-from fft_project.analysis_compare import plot_etas_compare, plot_participant_accuracy_comparison, accuracy_table
+
+DYNAMICS = ("additive", "multiplicative")
+GROWTH_RATE_ID = "fft_gr"
+RUN = 1
+RANDOM_SEED = 42
+
+# Each pair defines one row of Figure 4, in column order.
+FFT_PAIRS = (
+    ("fft_aw_1_a", "fft_aw_1_m"),
+    ("fft_aw_2_a", "fft_aw_2_m"),
+    ("fft_pb_1_a", "fft_pb_1_m"),
+    ("fft_pb_1_aw_1_a", "fft_pb_1_aw_1_m"),
+    ("fft_fs", "fft_fs"),
+    ("fft_fs_aw_1_a", "fft_fs_aw_1_m"),
+    ("pri_a", "pri_m"),
+    ("pri_nl_a", "pri_nl_m"),
+    ("fft-ph-rank", "fft-ph-rank"),
+)
+OBSERVED_CHOICES = ("experiment_a", "experiment_m")
+
+
+def run_experiments(config):
+    """Evaluate each rule once per dynamic and attach the observed choices."""
+    gambles, observations = prepare_experimental_data(
+        PROJECT_ROOT / "data" / "all_active_phase_data.csv"
+    )
+    simulation = config["gamble_simulation"]
+    experiments = []
+
+    for column, dynamic in enumerate(DYNAMICS):
+        suffix = ("a", "m")[column]
+        gamble_data = gambles[column]
+        fractals = simulation[("fractals_add", "fractals_mul")[column]]
+        gamble_data["fractal_values"] = [fractals.copy() for _ in range(len(gamble_data))]
+        gamble_data["tol_relative"] = 2
+        gamble_data["dynamic"] = dynamic
+
+        fft_ids = [GROWTH_RATE_ID, *(pair[column] for pair in FFT_PAIRS)]
+        experiment = Experiment(
+            id=f"exp-{suffix}",
+            name=f"{dynamic.capitalize()} experiment",
+            dynamic=dynamic,
+            description="Experiment using the experimental gamble data.",
+            gamble_data=gamble_data,
+            ffts=[FFT.FFT_registry[fft_id] for fft_id in fft_ids],
+        )
+        results = experiment.run_experiment(wealth_update="data", random_seed=RANDOM_SEED)
+        experiment.results = pd.concat([results, observations[column]], axis=1)
+        experiments.append(experiment)
+
+    return experiments
+
+
+def save_accuracy_figure(experiments, path):
+    figure, axes = plt.subplots(1, 2, figsize=(10, 6), sharex=True, sharey=True)
+    for column, (axis, experiment) in enumerate(zip(axes, experiments)):
+        observed_id = OBSERVED_CHOICES[column]
+        plot_participant_accuracy_comparison(
+            experiment.results,
+            [fft.id for fft in experiment.ffts],
+            observed_id,
+            observed_id,
+            GROWTH_RATE_ID,
+            ax=axis,
+            title=f"FFT accuracy - {experiment.dynamic.capitalize()} dynamics",
+            x_label="Experimental data",
+            y_label="Growth-rate maximisation",
+        )
+    figure.subplots_adjust(wspace=0.4, bottom=0.28)
+    figure.savefig(path, dpi=300, bbox_inches="tight")
+    plt.close(figure)
+
+
+def save_accuracy_table(experiments, scores_by_dynamic, path):
+    columns = ["fft_id", "acc_min", "acc_max", "acc_mean", "wacc_min",
+               "wacc_max", "wacc_mean", "cacc_min", "cacc_max", "cacc_mean"]
+    tables = []
+    for experiment, observed_id in zip(experiments, OBSERVED_CHOICES):
+        fft_ids = [fft.id for fft in experiment.ffts] + [observed_id]
+        rows = accuracy_table(
+            experiment, fft_ids, RUN, observed_id,
+            growth_scores=scores_by_dynamic[experiment.dynamic],
+        )
+        tables.append(pd.DataFrame(rows, columns=columns).assign(Dynamic=experiment.dynamic))
+
+    pd.concat(tables, ignore_index=True).round(2).to_csv(path, index=False)
+
+
+def save_eta_figure(experiments, path):
+    etas = np.linspace(-1, 5, 31)
+    scatter_scores = [
+        participant_accuracy_coordinates(
+            experiment.results, [pair[column] for pair in FFT_PAIRS],
+            observed_id, observed_id, GROWTH_RATE_ID, runs=RUN,
+        )
+        for column, (experiment, observed_id) in enumerate(zip(experiments, OBSERVED_CHOICES))
+    ]
+    all_scores = np.concatenate([scores for dynamic in scatter_scores for scores in dynamic.values()])
+    lower = min(np.nanmin(all_scores), 0.5)
+    upper = max(np.nanmax(all_scores), 0.5)
+    padding = max(0.005, 0.01 * (upper - lower))
+    accuracy_limits = (max(0, lower - padding), min(1, upper + padding))
+    first_tick = int(np.ceil(10 * accuracy_limits[0]))
+    last_tick = int(np.floor(10 * accuracy_limits[1]))
+    accuracy_ticks = np.arange(first_tick, last_tick + 1) / 10
+
+    row_count = len(FFT_PAIRS)
+    figure = plt.figure(figsize=(11, 2.25 * row_count), layout="constrained")
+    grid = figure.add_gridspec(
+        row_count + 1, 5, height_ratios=[0.18, *([1] * row_count)],
+        width_ratios=[1, 1, 0.18, 1, 1],
+    )
+    plot_columns = (0, 1, 3, 4)
+    axes = np.empty((row_count, len(plot_columns)), dtype=object)
+    for column, grid_column in enumerate(plot_columns):
+        axes[0, column] = figure.add_subplot(grid[1, grid_column])
+        for row in range(1, row_count):
+            axes[row, column] = figure.add_subplot(
+                grid[row + 1, grid_column],
+                sharex=axes[0, column], sharey=axes[0, column],
+            )
+        for axis in axes[:-1, column]:
+            axis.tick_params(labelbottom=False)
+
+    for column, experiment in enumerate(experiments):
+        observed_id = OBSERVED_CHOICES[column]
+        fft_ids = [pair[column] for pair in FFT_PAIRS]
+        profiles = participant_eta_profiles(
+            experiment.gamble_data,
+            experiment.results,
+            [observed_id, GROWTH_RATE_ID, *fft_ids],
+            etas,
+            experiment.dynamic,
+            run=RUN,
+            random_seed=RANDOM_SEED,
+        )
+
+        eta_column = 2 * column
+        grid_column = plot_columns[eta_column]
+        heading = figure.add_subplot(grid[0, grid_column:grid_column + 2])
+        heading.set_axis_off()
+        heading.text(
+            0.5, 0.5, experiment.dynamic.capitalize(),
+            ha="center", va="center", fontweight="bold", transform=heading.transAxes,
+        )
+        for axis, fft_id in zip(axes[:, eta_column], fft_ids):
+            curves = [
+                (observed_id, "#404040", "-", "Experimental data"),
+                (GROWTH_RATE_ID, "#404040", "--", "Growth-rate optimal decisions"),
+                (fft_id, "tab:blue", "-", "Row decision rule"),
+            ]
+            for profile_id, color, linestyle, label in curves:
+                mean, lower, upper = profiles[profile_id]
+                band_zorder = 3 if profile_id == fft_id else 1
+                axis.fill_between(
+                    etas, lower, upper, color=color, alpha=0.15, linewidth=0,
+                    zorder=band_zorder,
+                )
+                axis.plot(
+                    etas, mean, color=color, linestyle=linestyle, label=label,
+                    zorder=band_zorder + 1,
+                )
+
+            axis.set_box_aspect(1)
+            axis.set_yticks([0, 0.5, 1])
+            axis.set_ylim(0, 1)
+            axis.grid(axis="y", alpha=0.2)
+
+        axes[0, eta_column].set_title(r"Accuracy: A function of $\eta$", fontsize=9)
+        axes[-1, eta_column].set_xlabel(r"$\eta$")
+        axes[-1, eta_column].set_xlim(-1, 5)
+
+        accuracy_column = eta_column + 1
+        fft_scores = scatter_scores[column]
+        for axis, fft_id in zip(axes[:, accuracy_column], fft_ids):
+            axis.axhline(0.5, color="#666666", linestyle="--", linewidth=0.8, zorder=0)
+            axis.axvline(0.5, color="#666666", linestyle="--", linewidth=0.8, zorder=0)
+            other_scores = [scores for other_id, scores in fft_scores.items() if other_id != fft_id]
+            axis.scatter(
+                *np.concatenate(other_scores).T,
+                color="#a6a6a6", s=9, alpha=0.45, linewidths=0,
+            )
+            axis.scatter(
+                *fft_scores[fft_id].T, color="tab:blue", s=12, alpha=0.8,
+                linewidths=0, zorder=3,
+            )
+            axis.set_box_aspect(1)
+            axis.grid(alpha=0.2)
+
+        axes[0, accuracy_column].set_title(
+            "Accuracy: experimental data\nvs growth rate optimality", fontsize=9,
+        )
+        axes[-1, accuracy_column].set_xlabel("Accuracy against\nexperimental data")
+        axes[-1, accuracy_column].set_xticks(accuracy_ticks)
+        axes[-1, accuracy_column].set_yticks(accuracy_ticks)
+        axes[-1, accuracy_column].set_xlim(accuracy_limits)
+        axes[-1, accuracy_column].set_ylim(accuracy_limits)
+        axes[len(FFT_PAIRS) // 2, accuracy_column].set_ylabel(
+            "Accuracy against growth-rate optimality"
+        )
+
+    row_names = [FFT.FFT_registry[fft_id].name for fft_id, _ in FFT_PAIRS]
+    for axis, name in zip(axes[:, 0], row_names):
+        axis.set_ylabel(
+            fill(name, width=22), rotation=0, ha="right", va="center",
+            fontsize=9, labelpad=14,
+        )
+
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    figure.legend(handles, labels, loc="outside lower center", ncol=2, fontsize=8)
+    figure.savefig(path, dpi=300, bbox_inches="tight")
+    plt.close(figure)
 
 
 def main():
-  """
-  Main function for workstream 1 of the FFT project.
-  """
+    args = parse_args()
+    setup_logging(args.loglevel)
+    figures = set(args.figs) if args.figs is not None else {"2", "3", "4"}
+    invalid_figures = figures - {"2", "3", "4"}
+    if invalid_figures:
+        raise ValueError(f"Invalid figure numbers: {invalid_figures}. Choose from 2, 3, and 4.")
 
-  # Parse command-line arguments
-  args = parse_args()
-  # Set up logging based on the provided log level
-  setup_logging(loglevel=args.loglevel)
-  logging.info("Starting Workstream 1 of the FFT Project...")
-  logging.info(f"Using configuration file: {args.config}")
+    config = read_config_file(args.config)
+    config["run_id"] = setup_run_id(args.run_id)
+    remote_drive = read_dotenv()["REMOTE_DRIVE"]
+    setup_output_folders(remote_drive, config["run_id"])
+    save_config(args.config, remote_drive, config["run_id"])
 
-  # Load environment variables from .env file
-  REMOTE_DRIVE = read_dotenv()["REMOTE_DRIVE"]
-  logging.info(f"Local location of shared remote drive: {REMOTE_DRIVE}")
+    run_directory = Path(remote_drive) / config["run_id"]
+    create_cues_ffts(str(run_directory))
+    experiments = run_experiments(config)
 
-  # Read config file
-  config = read_config_file(args.config)
-  logging.info(f"Configuration loaded: {config}")
+    scores_by_dynamic = {}
+    if "3" in figures:
+        for experiment, observed_id in zip(experiments, OBSERVED_CHOICES):
+            fft_ids = [fft.id for fft in experiment.ffts] + [observed_id]
+            scores_by_dynamic[experiment.dynamic] = growth_rate_accuracies(experiment, fft_ids, RUN)
 
-  # Set up run ID
-  config["run_id"] = setup_run_id(args.run_id)
+    if "2" in figures:
+        path = run_directory / "4-visualizations" / "fig2.png"
+        save_accuracy_figure(experiments, path)
+        logging.info("Saved %s", path)
+    if "3" in figures:
+        path = run_directory / "3-analysis" / "accuracy-table.csv"
+        save_accuracy_table(experiments, scores_by_dynamic, path)
+        logging.info("Saved %s", path)
+    if "4" in figures:
+        path = run_directory / "4-visualizations" / "fig4.png"
+        save_eta_figure(experiments, path)
+        logging.info("Saved %s", path)
 
-  # Set up output folders
-  setup_output_folders(REMOTE_DRIVE, config["run_id"])
-
-  # Save config file to the run's input folder
-  save_config(args.config, REMOTE_DRIVE, config["run_id"])
-
-  # Save list of plots to be produced
-  fig2 = False
-  fig3 = False
-  fig4 = False
-  
-  if args.figs is None:
-    fig2 = True
-    fig3 = True
-    fig4 = True
-
-  else:
-    allowed_figs = {"2", "3", "4"}
-    invalid = set(args.figs) - allowed_figs
-    if invalid:
-      raise ValueError(f"Invalid values: {invalid}, must be either 2, 3, or 4")
-    
-    if args.figs == "2":
-      fig2 = True
-    if args.figs == "3":
-      fig3 = True
-    if args.figs == "4":
-      fig4 = True
-
-  # Load gamble data
-  GAMBLE_SIMULATION_CONFIG = config["gamble_simulation"]
-  FRACTAL_VALUES = GAMBLE_SIMULATION_CONFIG["fractals_add"]
-  FRACTAL_VALUES_MULTI = GAMBLE_SIMULATION_CONFIG["fractals_mul"]
-
-  # Select decision rules to be explored
-  FFT_NAMES_A = ["fft_gr", "fft_aw_1_a", "fft_aw_2_a", "fft_pb_1_a","fft_pb_1_aw_1_a", "fft_fs", "fft_fs_aw_1_a", "pri_a", "pri_nl_a", "fft-ph-rank" ]
-  FFT_NAMES_M = ["fft_gr", "fft_aw_1_m", "fft_aw_2_m", "fft_pb_1_m","fft_pb_1_aw_1_m", "fft_fs", "fft_fs_aw_1_m", "pri_m", "pri_nl_m", "fft-ph-rank" ]
-
-  def prepare_data_from_experiment():
-    gamble_data, experimental_results = prepare_experimental_data(PROJECT_ROOT / "FFT-project/data/all_active_phase_data.csv")
-    gamble_data_additive, gamble_data_multiplicative = gamble_data
-    experimental_results_additive, experimental_results_multiplicative = experimental_results
-    experimental_results_additive.reset_index()
-    experimental_results_multiplicative.reset_index()
-    
-    gamble_data_additive["fractal_values"] = [FRACTAL_VALUES.copy() for _ in range(len(gamble_data_additive))]
-    gamble_data_additive["tol_relative"] = 2
-    gamble_data_additive["dynamic"] = "additive"
-        
-    gamble_data_multiplicative["fractal_values"] = [FRACTAL_VALUES_MULTI.copy() for _ in range(len(gamble_data_multiplicative))]
-    gamble_data_multiplicative["tol_relative"] = 2
-    gamble_data_multiplicative["dynamic"] = "multiplicative"
-
-    return (gamble_data_additive, gamble_data_multiplicative), (experimental_results_additive, experimental_results_multiplicative)
-
-  def generate_simulated_data(config, REMOTE_DRIVE):
-    generated_data_folder_path = f"{REMOTE_DRIVE}/{config['run_id']}/2-generated-data"
-    df = simulate_gamble_data(config["gamble_simulation"]["n"],
-                            config["gamble_simulation"]["fractals_mul"],
-                            config["gamble_simulation"]["exclude_nobrainer"],
-                            config["gamble_simulation"]["mirror_gambles"],
-                            config["gamble_simulation"]["random_draw"],
-                            generated_data_folder_path,
-                            config["gamble_simulation"]["random_seed"])
-    logging.info(f"Simulated gamble data with {len(df)} rows.")
-    
-    return df
-  
-  def create_and_run_additive_experiment(name):
-    # Additive
-    fft_names_a = FFT_NAMES_A.copy()
-    experiment_a = Experiment(id=name,
-                          name="Example Experiment",
-                          dynamic="additive",
-                          description="Experiment using the experimental gamble data.",
-                          gamble_data=gamble_data_additive,
-                          ffts=[FFT.FFT_registry[name] for name in fft_names_a]
-                          )
-    results_a = experiment_a.run_experiment(wealth_update="data", random_seed=42)  
-    fft_names_a.append("experiment_a")
-    results_a = pd.concat([results_a, experimental_results_additive], axis=1) 
-    
-    logging.info(f"Additive experiment generated") 
-    
-    return(fft_names_a, results_a, experiment_a)
-
-  def create_and_run_multiplicative_experiment(name):
-    #Multiplicative
-    fft_names_m = FFT_NAMES_M.copy()
-    experiment_m = Experiment(id=name,
-                          name="Example Experiment",
-                          dynamic="multiplicative",
-                          description="An example experiment using the simulated gamble data and the example FFT.",
-                          gamble_data=gamble_data_multiplicative,
-                          ffts=[FFT.FFT_registry[name] for name in fft_names_m]
-                          )
-  
-    results_m = experiment_m.run_experiment(wealth_update="data", random_seed=42)  
-    fft_names_m.append("experiment_m")
-    results_m = pd.concat([results_m, experimental_results_multiplicative], axis=1)
-    
-    logging.info(f"Multiplicative experiment generated") 
-        
-    return(fft_names_m, results_m, experiment_m)
-  
-  ###########################################
-
-  # Simulate gamble data
-  # df = generate_simulated_data(config, REMOTE_DRIVE)
-
-  # Create all cues and ffts
-  create_cues_ffts(f"{REMOTE_DRIVE}/{config['run_id']}")
-
-  # Prepare data from experiment
-  gamble_data, experimental_results = prepare_data_from_experiment()
-  gamble_data_additive, gamble_data_multiplicative = gamble_data
-  experimental_results_additive, experimental_results_multiplicative = experimental_results
-
-  #---------- Set up and run experiments ----------------------------
-  fft_names_a, results_a, experiment_a = create_and_run_additive_experiment("exp-a")
-  fft_names_m, results_m, experiment_m = create_and_run_multiplicative_experiment("exp-m")
-  experiment_a.results = results_a
-  experiment_m.results = results_m
-  
-  #----------------- Fig 2 --------------------------
-  # This code plots accuracy against choices vs accuracy against growth rate optimality
-  if fig2 == True:
-    logging.info(f"Figure 2 in process...") 
-    # Compare experimental-choice accuracy directly with growth-rate accuracy.
-    # print(results_a["fft_gr",1, "selected_side" ])
-    fig2, axes = plt.subplots(1, 2, figsize=(10, 6), sharex= True, sharey= True)
-    
-    axes[0] = plot_participant_accuracy_comparison(
-                results_a,
-                FFT_NAMES_A,
-                "experiment_a",
-                "experiment_a",
-                "fft_gr",
-                ax=axes[0],
-                title=f"FFT accuracy - Additive dynamics",
-                x_label="Experimental data",
-                y_label="Growth-rate maximisation",
-                )
-
-    # Multiplicative
-    axes[1] = plot_participant_accuracy_comparison(
-                results_m,
-                FFT_NAMES_M,
-                "experiment_m",
-                "experiment_m",
-                "fft_gr",
-                ax=axes[1],
-                title=f"FFT accuracy - Multiplicative dynamics",
-                x_label="Experimental data",
-                y_label="Growth-rate maximisation",
-                )
-    
-    # Save and return the additional accuracy-against-accuracy figure.
-    fig2.subplots_adjust(wspace=0.4, hspace=0.4, bottom=0.28)        
-    fig2.savefig(f"{REMOTE_DRIVE}/{config['run_id']}/4-visualizations/fig2.png", dpi=300, bbox_inches="tight")
-    logging.info(f"Figure 2 created and saved.") 
-
-  #----------------- Fig 3 --------------------------
-  # This code plots accuracy against growth rate optimality vs importance weighted accuracy 
-  if fig3 == True:
-    logging.info("Table (replacing figure 3) in progress...")
-
-    colnames = ["fft_id", "acc_min", "acc_max", "acc_mean", "wacc_min", "wacc_max", "wacc_mean", "cacc_min", "cacc_max", "cacc_mean"]
-    # Additive
-    table_a = pd.DataFrame(accuracy_table(experiment_a, fft_names_a, 1, "experiment_a"), columns=colnames)
-    table_a["Dynamic"] = "additive"
-    
-    table_m = pd.DataFrame(accuracy_table(experiment_m, fft_names_m, 1, "experiment_m"), columns=colnames)
-    table_m["Dynamic"] = "multiplicative"
-
-    table = pd.concat([table_a, table_m], axis=0)
-    table = table.round(2)
-
-    table.to_csv(f"{REMOTE_DRIVE}/{config['run_id']}/3-analysis/accuracy-table.csv", index=False)
-    logging.info("Table (replacing figure 3) created and saved as CSV.")
-
-    table_new = pd.DataFrame({column: table.apply(
-        lambda row: (
-            f"{row[f'{column}_mean']} "
-            f"[{row[f'{column}_min']} - {row[f'{column}_max']}]"
-            ), axis=1,
-            ) for column in ["acc", "wacc", "cacc"] }
-            )
-    table_new.insert(0, 'FFT', table['fft_id'])
-    table_new.insert(0, 'dynamic', table['Dynamic'])
-    
-# Unindent to save results to manuscript folder
-#    table_new.to_latex("docs/manuscript/tables/accuracies.tex", index=False, escape=True)
-#    logging.info("Latex table (replacing figure 3) created and saved.")
-        
-  #----------------- Fig 4 --------------------------
-  
-  # This code creates the eta profile plot
-  if fig4 == True:
-    logging.info(f"Figure 4 in process...") 
-        
-    fig, ax = plt.subplots(1,2, figsize=(6,4))  
-    etas = np.linspace(-1,5,31)
-
-    plot_etas_compare(
-        gamble_data_additive,
-        results_a,
-        fft_names_a,
-        etas,
-        "additive",
-        ax=ax[0],
-        runs=1,
-        random_seed=42,
-        )
-    
-    plot_etas_compare(
-        gamble_data_multiplicative,
-        results_m,
-        fft_names_m,
-        etas,
-        "multiplicative",
-        ax=ax[1],
-        runs=1,
-        random_seed=42,
-        )
-      
-    fig.savefig(f"{REMOTE_DRIVE}/{config['run_id']}/4-visualizations/fig4.png", dpi=300, bbox_inches="tight")
-    logging.info(f"Figure 4 created and saved.")
-  
-
-  return 0
-
+    return 0
 
 
 if __name__ == "__main__":
-  returncode = main()
-  sys.exit(returncode)
+    sys.exit(main())

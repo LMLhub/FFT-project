@@ -106,8 +106,7 @@ def eta_choice(
         return "right"
     
     elif abs(cue_value) < 10**(-20) :
-        print(f"Random choice: No difference in utility for eta {eta} for {x_left_up, x_left_down, x_right_up, x_right_down, wealth}")
-        return random.choice(["left", "right"])
+        return (rng if rng is not None else random).choice(["left", "right"])
     #Retrun error if no choice could be made
     
     logger.error("Utility couldn't be calculated")
@@ -316,6 +315,47 @@ def etas_compare_by_participant(
         np.percentile(participant_accuracies, 25, axis=0),
         np.percentile(participant_accuracies, 75, axis=0),
     )
+
+
+def participant_eta_profiles(
+    gamble_data, results, fft_ids, etas, dynamic, run=1, random_seed=None
+):
+    """Return (mean, 25th percentile, 75th percentile) curves for each FFT."""
+    import pandas as pd
+
+    _validate_gamble_data(gamble_data)
+    participant_ids = gamble_data["participant_id"].to_numpy()
+    if not gamble_data["participant_id"].notna().any():
+        raise ValueError("Cannot calculate participant accuracy without participant IDs.")
+
+    payoffs = gamble_data[GAMBLE_COLUMNS].to_numpy()
+    etas = tuple(etas)
+    rng = random.Random(random_seed)
+    decisions_by_wealth = []
+    profiles = {}
+    for fft_id in dict.fromkeys(fft_ids):
+        wealth = _result_series(results, fft_id, run, "wealth_pre").loc[gamble_data.index]
+        choices = _result_series(results, fft_id, run, "selected_side").loc[gamble_data.index]
+
+        # Under observed wealth, all decision rules share the same EUT choices.
+        for cached_wealth, eta_decisions in decisions_by_wealth:
+            if wealth.equals(cached_wealth):
+                break
+        else:
+            trials = list(zip(wealth, payoffs))
+            eta_decisions = np.array([
+                [eta_choice(eta, dynamic, starting_wealth, *trial, rng=rng)
+                 for starting_wealth, trial in trials]
+                for eta in etas
+            ]).T
+            decisions_by_wealth.append((wealth, eta_decisions))
+
+        matches = eta_decisions == choices.to_numpy(dtype=str, na_value="")[:, None]
+        participant_accuracies = pd.DataFrame(matches).groupby(participant_ids).mean()
+        lower, upper = np.percentile(participant_accuracies, [25, 75], axis=0)
+        profiles[fft_id] = (participant_accuracies.mean().to_numpy(), lower, upper)
+
+    return profiles
 
 
 def eta_match(gamble_data, results, fft_id, runs=None, eta_values=None, dynamic="additive", random_seed=None):
@@ -580,6 +620,31 @@ def plot_participant_accuracy_gamma_scatter(
     )
 
     return ax
+
+
+def participant_accuracy_coordinates(
+    results, fft_ids, participant_result_id, x_reference_id, y_reference_id, runs=1
+):
+    """Return one array of (x, y) reference agreement scores per FFT."""
+    participant_ids = results[(participant_result_id, runs, "participant_id")]
+    participants = participant_ids.dropna().unique()
+    reference_choices = [
+        _result_series(results, reference_id, runs, "selected_side")
+        for reference_id in (x_reference_id, y_reference_id)
+    ]
+
+    coordinates = {}
+    for fft_id in fft_ids:
+        choices = _result_series(results, fft_id, runs, "selected_side")
+        scores = []
+        for reference in reference_choices:
+            valid = choices.notna() & reference.notna()
+            matches = (choices == reference).where(valid)
+            accuracy = matches.groupby(participant_ids, sort=False).mean()
+            scores.append(accuracy.reindex(participants).to_numpy(dtype=float, na_value=np.nan))
+        coordinates[fft_id] = np.column_stack(scores)
+
+    return coordinates
 
 
 def plot_participant_accuracy_comparison(
@@ -955,21 +1020,29 @@ def plot_rank_fraction_accuracy(
     )
     return ax
 
-def accuracy_table(experiment, fft_ids, run_no, choice_name):
+def growth_rate_accuracies(experiment, fft_ids, run_no):
+    """Return unweighted and importance-weighted participant scores by FFT."""
+    return {
+        fft_id: (
+            experiment.accuracy(fft_id, "fft_gr", run_no),
+            experiment.accuracy(fft_id, "fft_gr", run_no, importance_weighted=True),
+        )
+        for fft_id in fft_ids
+    }
+
+
+def accuracy_table(experiment, fft_ids, run_no, choice_name, *, growth_scores=None):
+    if growth_scores is None:
+        fft_ids = list(fft_ids)
+        growth_scores = growth_rate_accuracies(experiment, fft_ids, run_no)
+
     results = []
     for fft_id in fft_ids:
-        accuracies = experiment.accuracy(fft_id,
-                    "fft_gr",
-                    run_no,
-                    importance_weighted = False)
+        accuracies, accuracies_weighted = growth_scores[fft_id]
         acc_min = np.min(accuracies)
         acc_max = np.max(accuracies)
         acc_mean = np.mean(accuracies)
 
-        accuracies_weighted = experiment.accuracy(fft_id,
-                            "fft_gr",
-                            run_no,
-                            importance_weighted = True)
         wacc_min = np.min(accuracies_weighted)
         wacc_max = np.max(accuracies_weighted)
         wacc_mean = np.mean(accuracies_weighted)
