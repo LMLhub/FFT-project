@@ -33,8 +33,8 @@ def eta_choice(
 
     If the eta cue does not make a decision, choose randomly like FFT.decide().
     """
-    #If wealth is less than 0 and dynamics is additive, reset wealth to 1000:
-    if wealth + np.min([x_left_up,x_left_down,x_right_up,x_right_down]) <= 0 and dynamic == "additive":
+    if dynamic == "additive" and (wealth <= 0 or
+            wealth + min(x_left_up, x_left_down, x_right_up, x_right_down) <= 0):
         wealth = 1000
 
     left_utility = expected_isoelastic_utility(

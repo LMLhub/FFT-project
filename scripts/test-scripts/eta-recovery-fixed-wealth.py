@@ -1,5 +1,5 @@
 # eta recovery with FIXED wealth (no wealth updates), at three wealth levels
-# one panel per wealth level: 100, 1000, 10000; 160 gambles, 20 measurements
+# one panel per wealth level: 100, 1000, 10000; 160 gambles, 20 simulations, mean +/- 1 SD
 import sys
 from pathlib import Path
 
@@ -10,7 +10,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from fft_project.prepare_experimental_data import prepare_experimental_data
-from fft_project.eta_estimation import estimate_eta, _mean_isoelastic_utility, _safe_wealth
+from fft_project.eta_estimation import estimate_eta, _mean_isoelastic_utility, _safe_wealth, _scaled_gap
 
 TRUE_ETA_VALUES = [-2, -1, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0, 3.0]
 FIXED_WEALTH_LEVELS = [100, 1000, 10000]
@@ -37,8 +37,8 @@ def recover(design, dynamic, fixed_wealth):
     means, spreads = [], []
     for true_eta in TRUE_ETA_VALUES:
         gap = utility_gap(design, wealth, dynamic, true_eta)
-        true_beta = TARGET_DECISION_SPREAD / gap.std()
-        prob_left = 1.0 / (1.0 + np.exp(-true_beta * gap))
+        true_beta = TARGET_DECISION_SPREAD
+        prob_left = 1.0 / (1.0 + np.exp(-true_beta * _scaled_gap(gap)))
         recovered = []
         for rep in range(REPETITIONS):
             rng = np.random.default_rng(rep)
@@ -62,15 +62,18 @@ def main():
             axis.errorbar(TRUE_ETA_VALUES, means, yerr=spreads, fmt="o",
                           color=CONDITION_COLOURS[dynamic], capsize=3, label=dynamic)
         axis.plot(TRUE_ETA_VALUES, TRUE_ETA_VALUES, "--", color="grey", label="guessed right")
-        axis.set_title(f"fixed wealth = {fixed_wealth}")
+        nominal = np.full(len(add), float(fixed_wealth))
+        resets = np.count_nonzero(_safe_wealth(add, nominal, "additive") != nominal)
+        axis.set_title(f"Wealth = {fixed_wealth:,}\nAdditive resets to 1,000: {resets}/{len(add)}")
         axis.set_xlabel("true eta")
         print(f"wealth {fixed_wealth} done")
 
     axes[0].set_ylabel("recovered eta")
     axes[0].legend(loc="lower right")
-    figure.suptitle("eta recovery with fixed wealth (160 gambles, 20 measurements)")
+    figure.suptitle("Eta recovery by starting wealth (160 gambles, 20 simulations, mean ± 1 SD)")
     figure.tight_layout()
     out = PROJECT_ROOT / "figures" / "eta_recovery_fixed_wealth.png"
+    out.parent.mkdir(exist_ok=True)
     figure.savefig(out, dpi=150)
     print("saved", out)
 

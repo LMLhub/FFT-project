@@ -10,7 +10,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from fft_project.prepare_experimental_data import prepare_experimental_data
-from fft_project.eta_estimation import estimate_eta, _mean_isoelastic_utility, _safe_wealth
+from fft_project.eta_estimation import estimate_eta, _mean_isoelastic_utility, _safe_wealth, _scaled_gap
 
 TRUE_ETA_VALUES = [-2, -1, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0, 3.0]
 FIXED_WEALTH = 1000.0
@@ -37,7 +37,7 @@ def gap(design, wealth, dyn, eta):
 
 def make_choices(design, dyn, eta, seed):
     g = gap(design, FIXED_WEALTH, dyn, eta)
-    p = 1.0 / (1.0 + np.exp(-(TARGET / g.std()) * g))
+    p = 1.0 / (1.0 + np.exp(-TARGET * _scaled_gap(g)))
     rng = np.random.default_rng(seed)
     return np.where(rng.random(len(p)) < p, "left", "right")
 
@@ -62,10 +62,10 @@ def main():
         ax.set_title(label); ax.set_xlabel("true eta")
         print(label, "done")
     axes[0].set_ylabel("recovered eta"); axes[0].legend(loc="lower right")
-    axes[0].set_ylim(-3, 4)
-    fig.suptitle("eta recovery with different priors (fixed wealth 1000, 160 gambles, 20 measurements)")
+    fig.suptitle("eta recovery with different priors (fixed wealth 1000, 160 gambles, 20 simulations, mean +/- 1 SD)")
     fig.tight_layout()
     out = PROJECT_ROOT / "figures" / "eta_recovery_priors.png"
+    out.parent.mkdir(exist_ok=True)
     fig.savefig(out, dpi=150); print("saved", out)
 
 

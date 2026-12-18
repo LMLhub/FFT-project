@@ -8,6 +8,11 @@ the way they did across many trials.
 
 ## The utility function
 
+For additive trials, use 1,000 points as starting wealth if the recorded
+starting wealth or any possible final wealth is zero or negative. This
+adjustment applies only to the current trial. It preserves the recorded
+choice and leaves the original wealth trajectory unchanged.
+
 The isoelastic (CRRA) family, parameterised by $\eta$, is given by:
 
 $$
@@ -53,12 +58,21 @@ The probability of choosing the left gamble is modelled as a logistic function
 of the difference in expected transformed wealth between the two options:
 
 $$
-\theta\bigl(\Delta\langle\delta f_\eta\rangle\bigr) = \frac{1}{1 + e^{-\beta\,\Delta\langle\delta f_\eta\rangle}}
+\theta_t = \frac{1}{1 + \exp(-\beta\,g_t(\eta)/s(\eta))}
 $$
 
-where $\Delta\langle\delta f_\eta\rangle = \langle\delta f_\eta(\gamma_L)\rangle - \langle\delta f_\eta(\gamma_R)\rangle$
+where $g_t(\eta) = \langle\delta f_\eta(\gamma_L)\rangle - \langle\delta f_\eta(\gamma_R)\rangle$
 is the difference in expected transformed wealth between the left and
-right gamble for a given $\eta$. The sensitivity parameter $\beta$
+right gamble for a given $\eta$. We recompute the population standard
+deviation $s(\eta)$ across the trials in each fit at every candidate $\eta$.
+Dividing without centering preserves equal choice probabilities at a tie.
+If all gaps are identical, we use their sign, with zero for ties. Such
+trials give little information about curvature.
+
+The dimensionless sensitivity parameter $\beta$ measures the change in
+log-odds per standard deviation of the gap. Its interpretation depends on
+the gamble set. The prior and bounds apply to this scaled sensitivity.
+It
 controls how reliably the participant acts on this difference: a large
 $\beta$ means the participant almost always picks the better option, while
 a small $\beta$ means choices are close to random. Both $\eta$ and $\beta$
@@ -129,7 +143,7 @@ Dropping the priors recovers the MLE.
 
 ## What we leave out for now
 
-We use the same likelihood as the paper but skip the hierarchical Bayesian
+We use a logistic likelihood with scaled gaps and skip the hierarchical Bayesian
 model and MCMC (JAGS). That would add full posteriors per participant and
 partial pooling across participants (shrinkage for noisy participants).
 Neither is needed for a first per-participant point estimate, so we defer it.

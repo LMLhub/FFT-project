@@ -56,13 +56,11 @@ def _mean_isoelastic_utility(up, down, wealth, dynamic, eta):
 
 
 def _safe_wealth(gamble_data, wealth, dynamic):
-    # in the additive experiment a bad outcome can push wealth to zero or below
-    # the utility formula is undefined there, so those trials get wealth reset to 1000
-    # same safeguard as analysis_compare.eta_choice
+    # Marginal utility needs positive starting wealth even when all outcomes are gains.
     wealth = np.asarray(wealth, dtype=float).copy()
     if dynamic == "additive":
         min_outcome = gamble_data[GAMBLE_COLUMNS].to_numpy().min(axis=1)
-        wealth[wealth + min_outcome <= 0] = 1000.0
+        wealth[(wealth <= 0) | (wealth + min_outcome <= 0)] = 1000.0
     return wealth
 
 
@@ -73,7 +71,46 @@ def _validate_gamble_data(gamble_data):
         raise ValueError(f"Gamble data is missing required columns: {missing}")
 
 
-def _neg_log_posterior(params, utility_gap_of_eta, choices_left, priors):
+def _scaled_gap(gap):
+    """Scale across trials without centering, preserving indifference at zero."""
+    spread = np.std(gap)
+    if not np.isfinite(spread):
+        raise ValueError("Utility gaps must have finite spread.")
+    if spread == 0:
+        # Constant gaps carry no variation. Retain the direction of preference.
+        return np.sign(gap)
+    return gap / spread
+
+
+def make_points_gap(gamble_data, wealth, dynamic):
+    """Return a function of eta giving w**eta times each trial's EU gap."""
+    w = _safe_wealth(gamble_data, wealth, dynamic)
+    gamma = gamble_data[GAMBLE_COLUMNS].to_numpy(float).T
+    if dynamic not in ("additive", "multiplicative") or np.any(w <= 0):
+        raise ValueError("Points estimation requires a known dynamic and positive wealth.")
+    log_ratio = np.log1p(gamma / w) if dynamic == "additive" else gamma
+    if not np.isfinite(log_ratio).all():
+        raise ValueError("Points estimation requires finite positive outcomes.")
+
+    def points_gap(eta):
+        # w**eta * (u(x)-u(w)) = w * expm1(q * log(x/w)) / q.
+        q = 1 - eta
+        if dynamic == "additive" and eta == 0:
+            a, b, c, d = gamma
+            return ((a + b) - (c + d)) / 2
+        if q == 0:
+            values = log_ratio
+        elif abs(q) < .01:
+            values = np.expm1(q * log_ratio) / q
+        else:
+            # The common -1/q cancels. Avoid subtracting one for small powers.
+            values = np.exp(q * log_ratio) / q
+        a, b, c, d = values
+        return w * ((a - c) + (b - d)) / 2
+    return points_gap
+
+
+def _neg_log_posterior(params, utility_gap_of_eta, choices_left, priors, standardize=True):
     # how badly a given (eta, log_beta) explains the choices, smaller is better
     # returns the negative log-posterior, or the negative log-likelihood if priors is None
     # log_beta is optimised instead of beta so beta always stays positive
@@ -81,7 +118,8 @@ def _neg_log_posterior(params, utility_gap_of_eta, choices_left, priors):
     beta = np.exp(log_beta)
 
     # how strongly the model leans towards left on each trial
-    decision_value = beta * utility_gap_of_eta(eta)
+    gap = utility_gap_of_eta(eta)
+    decision_value = beta * (_scaled_gap(gap) if standardize else gap)
 
     # log-likelihood of the observed choices, written in a numerically stable way
     # so very confident predictions do not overflow
@@ -107,9 +145,16 @@ def estimate_eta(
     priors=None,
     n_starts=5,
     random_seed=0,
+    choice_rule="scaled",
+    log_beta_bounds=_BOUNDS[1],
 ):
     """
     Estimate (eta, beta) for one set of choices by fitting the logistic choice model.
+
+    With choice_rule="scaled", beta is dimensionless and gaps are divided by
+    their population SD. With "points", beta is in inverse points and each
+    utility gap is divided by marginal utility at pre-choice wealth.
+    With "unscaled", beta multiplies the raw expected utility difference.
 
     Parameters
     ----------
@@ -121,6 +166,7 @@ def estimate_eta(
     priors : dict overriding DEFAULT_PRIORS, or None.
     n_starts : number of random restarts for the optimiser.
     random_seed : seed for the restart draws.
+    log_beta_bounds : lower and upper optimisation limits on log sensitivity.
 
     Returns
     -------
@@ -151,6 +197,10 @@ def estimate_eta(
             - _mean_isoelastic_utility(right_up, right_down, safe_wealth, dynamic, eta)
         )
 
+    if choice_rule not in ("scaled", "points", "unscaled"):
+        raise ValueError("choice_rule must be 'scaled', 'points' or 'unscaled'.")
+    standardize = choice_rule == "scaled"
+    fit_gap = make_points_gap(gamble_data, wealth, dynamic) if choice_rule == "points" else utility_gap
     if method == "map":
         used_priors = {**DEFAULT_PRIORS, **(priors or {})}
     elif method == "mle":
@@ -170,16 +220,16 @@ def estimate_eta(
         result = minimize(
             _neg_log_posterior,
             start_point,
-            args=(utility_gap, choices_left, used_priors),
+            args=(fit_gap, choices_left, used_priors, standardize),
             method="Nelder-Mead",
-            bounds=_BOUNDS,
+            bounds=[_BOUNDS[0], log_beta_bounds],
         )
         if best_result is None or result.fun < best_result.fun:
             best_result = result
 
     estimated_eta, estimated_log_beta = best_result.x
     # report the plain log-likelihood without the priors, so fits are comparable
-    loglik = -_neg_log_posterior(best_result.x, utility_gap, choices_left, None)
+    loglik = -_neg_log_posterior(best_result.x, fit_gap, choices_left, None, standardize)
 
     return {
         "eta": float(estimated_eta),
@@ -201,6 +251,7 @@ def estimate_eta_per_participant(
     priors=None,
     n_starts=5,
     random_seed=0,
+    choice_rule="scaled",
 ):
     """
     Run estimate_eta separately for each participant.
@@ -227,6 +278,7 @@ def estimate_eta_per_participant(
             priors=priors,
             n_starts=n_starts,
             random_seed=random_seed,
+            choice_rule=choice_rule,
         )
         result["participant_id"] = participant_id
         results.append(result)

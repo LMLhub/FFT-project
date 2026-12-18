@@ -16,6 +16,7 @@ from fft_project.eta_estimation import (
     # borrowed so the simulated data uses the estimator's own formulas
     _mean_isoelastic_utility,
     _safe_wealth,
+    _scaled_gap,
 )
 
 # the true eta values hidden in the simulated data
@@ -30,8 +31,7 @@ TARGET_DECISION_SPREAD = 1.5
 # simulated data sets per eta, more gives a steadier average but runs slower
 REPETITIONS_PER_ETA = 20
 
-# the experiment cannot tell high eta values apart, so only check recovery up to here
-# above this the choices barely change with eta and no estimator can recover it
+# Keep the original evaluation range for comparison with earlier runs.
 IDENTIFIABLE_MAX_ETA = 2.0
 
 # passes if the average guess in the identifiable range is off by no more than this
@@ -91,12 +91,11 @@ def recover_etas_for_condition(gamble_data, dynamic):
     for true_eta in TRUE_ETA_VALUES:
         gap = utility_gap(gamble_data, wealth, dynamic, true_eta)
 
-        # pick beta so the choices reach the target signal, whatever the eta scale
-        true_beta = TARGET_DECISION_SPREAD / gap.std()
-        probability_left = choice_probabilities(gap, true_beta)
+        true_beta = TARGET_DECISION_SPREAD
+        probability_left = choice_probabilities(_scaled_gap(gap), true_beta)
 
         for repetition_index in range(REPETITIONS_PER_ETA):
-            # fixed seed per run so results are reproducible
+            # Set PYTHONHASHSEED=0 before launch to reproduce the comparison.
             random_generator = np.random.default_rng(
                 abs(hash((dynamic, true_eta, repetition_index))) % (2**32)
             )
@@ -149,6 +148,7 @@ def main():
             true_eta_per_run, recovered_eta_per_run
         )
 
+        print(dynamic, eta_mean, eta_spread)
         # pass only if every average guess in the identifiable range is close enough
         worst_error = np.max(
             np.abs(eta_mean[in_identifiable_range] - true_eta_values[in_identifiable_range])
@@ -162,34 +162,17 @@ def main():
 
         axis.errorbar(
             TRUE_ETA_VALUES, eta_mean, yerr=eta_spread,
-            fmt="o", color=CONDITION_COLOURS[dynamic], capsize=3, label=dynamic,
+            fmt="o" if dynamic == "additive" else "x",
+            markerfacecolor="none", markersize=8 if dynamic == "additive" else 5,
+            color=CONDITION_COLOURS[dynamic], capsize=3, label=dynamic,
         )
 
     axis.plot(
         TRUE_ETA_VALUES, TRUE_ETA_VALUES,
-        color="grey", linestyle="--", label="dots on this line = guessed right",
+        color="grey", linestyle="--", label="Perfect recovery",
     )
 
-    # green band over the realistic range where the estimator is trustworthy
-    axis.axvspan(0.0, IDENTIFIABLE_MAX_ETA, color="tab:green", alpha=0.12)
-    axis.text(
-        IDENTIFIABLE_MAX_ETA / 2, 4.8, "estimator validated here",
-        ha="center", va="top", color="green", fontsize=10,
-    )
-
-    # spell out the edge cases in plain words on the plot itself
-    axis.annotate(
-        "estimator hits a ceiling,\nhigh eta not guessed",
-        xy=(5, 2.4), xytext=(2.7, 4.2),
-        arrowprops=dict(arrowstyle="->", color="black"),
-    )
-    axis.annotate(
-        "edge bias\n(extreme risk-seeking)",
-        xy=(-0.5, 0.17), xytext=(0.15, 2.2),
-        ha="left",
-        arrowprops=dict(arrowstyle="->", color="black"),
-    )
-    axis.set_title("does the estimator guess eta back?")
+    axis.set_title("Eta recovery with observed wealth (mean ± 1 SD, 20 simulations)")
     axis.set_xlabel("true eta (the value used to make the choices)")
     axis.set_ylabel("recovered eta (the estimator's guess)")
     axis.legend(loc="lower right")
@@ -198,7 +181,7 @@ def main():
 
     output_directory = PROJECT_ROOT / "figures"
     output_directory.mkdir(exist_ok=True)
-    output_path = output_directory / "eta_recovery.png"
+    output_path = output_directory / "eta_recovery_scaled.png"
     figure.savefig(output_path, dpi=150)
     print(f"\nSaved recovery plot to {output_path}")
 
