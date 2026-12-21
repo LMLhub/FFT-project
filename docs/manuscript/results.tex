@@ -3,36 +3,27 @@
 % TODO: Present the results.
 
 \subsection{Decision rule accuracies}
-Figure \ref{fig2} shows the accuracy of each decision rule against the choices made by participants in the experiment (on the x-axis) and the accuracy against the growth rate optimal choices.
-% What does the figure show?
-Each decision rule is represented by a colour.
-There are 58 dots per decision rule, each dot representing a participant in the experiment.
-There is a large spread in how well the decision rules approximates the choices across participants.
-Variation across the participants within each colour along the y-axis stems from differences in the gamble pairs to which the participants were exposed.
-Variation along the x-axis stems from differences in the actual choices made by each participant.
-
-The figure shows that the simplest decision rules, like avoiding the worst fractal or giving preference to the best, do not predict choices better than random (the dots cluster around a choice accuracy of 0.5).
-Furthermore, they are also no better than random choice in terms of growth rate maximization.
-This is true for both the additive and multiplicative dynamic.
-
-The decision rule based on the sign cue is somewhat better in terms of accurately predicting experimental choices. However, it does not predict choices as well as the priority heuristic (and variations). Neither does it deliver growth rate optimality.
+Figure \ref{fig4} shows the $\eta$-profiles and the accuracy against the participant choices and the growth rate optimal choices. Each row represents a decision rule.
 
 \begin{figure}
-    \includegraphics[width=1.0\textwidth]{figures/fig2.png}
-    \label{fig2}
-    \caption{Decision rule accuracy against experimental results (x-axis) and growth rate optimal choices (y-axis) for each participant in the experiment.}
+    \includegraphics[width=1.0\textwidth]{figures/fig4.png}
+    \label{fig4}
+    \caption{$\eta$-profiles (Column 1 and 3): The blue line marks the decision rule accuracy of the fft against an expected utility maximiser with a given risk preference (expressed as $\eta$ along the x-axis). The solid blue line mark the mean across all experiment participants and the shaded blue areas represent the central interquartile band (25th–75th percentile). The black solid line shows the mean accuracy between the participant data and the expected utility maximiser, with the shaded area representing the central interquartile band (25th–75th percentile) across participants. The dashed black line shows the accuracy between the growth rate optimal choices and the expected utility maximiser.}
 \end{figure}
+
+% Eta profile plots
+
+% Accuracy plots
+In the accuracy plots (column 2 and 4) there are 58 dots per decision rule, each dot representing a participant in the experiment.
+Variation across the participants along the y-axis stems from differences in the gamble pairs to which the participants were exposed.
+Variation along the x-axis stems from differences in the actual choices made by each participant.
 
 The accuracies are summarized in Table \ref{tab:accuracy}.
 There seem to be no better predictor of actual choices than growth rate optimality.
-The priority heuristic predicts choices as well, but not better.
-Perhaps its success is because it approximates the growth-rate optimality well?
-
+The priority heuristic predicts choices equally well, but not better.
 The table also shows the importance-weighted accuracy score.
 The importance-weighted accuracy indicates how close to the optimal growth rate an agent can achieve by applying the decision rule.
 
-The sign rule and the priority heuristics have very high importance-weighted accuracy, implying that even if there are some choices where they fail to make the growth optimal decision, they still manage to achieve near optimal growth rate.
-That is, they get the important choices right.
 
 \begin{table}[htbp]
     \centering
@@ -45,26 +36,39 @@ That is, they get the important choices right.
 \end{table}
 
 \subsection{$\eta$-profiles}
-The $\eta$-profiles, plotted in Figure \ref{fig4} measure the accuracy of a decision rule against expected utility maximisation for different values of $\eta$. 
+The $\eta$-profiles, plotted in Figure \ref{fig4}, column 1 and 3, measure the accuracy of a decision rule against expected utility maximisation for different values of $\eta$. 
 The $\eta$ value that gives the maximum accuracy (the peak of the profile) indicates good estimates of the apparent risk-preference parameter.
 The profiles of the actual choices peak around 0 in the additive dynamics, and around 1 in the multiplicative.
 
-The figure shows that the simple heuristics such as avoid the worst and prefer the best result in profiles that are completely different from the experimental data.
-Avoid the worst implies an apparent $\eta >5$, which is much higher than that of the experimental data. 
+% avoid the worst and prefer the best
+The figure shows that the simplest decision rules, like avoiding the worst fractal or giving preference to the best, do not predict choices better than random (the dots cluster around a choice accuracy of 0.5).
+Furthermore, they are also no better than random choice in terms of growth rate maximization.
+This is true for both the additive and multiplicative dynamic.
+The figure shows that the simple heuristics such as avoid-the-worst and prefer-the-best result in profiles that are completely different from the experimental data.
+Avoid-the-worst implies an apparent $\eta >5$, which is much higher than that of the experimental data. 
 The decision rule therefore implies a high degree of risk aversion that is not present in the data.
-The opposite is true for prefer the best heurstic.
+The opposite is true for prefer-the-best heuristic.
 It implies an apparent $\eta<-1$, while such risk-seeking was not present in the experimental data.
+Combining the two heuristics, by first avoiding the worst and, in case the first step did not lead to a decision, then preferring the best, foes not solve the problem.
+It results in a profile that is no different random choices.
 
+% Sign
+The decision rule based on the sign cue is somewhat better in terms of accurately predicting experimental choices. However, it does not predict choices as well as the priority heuristic (and variations). Neither does it deliver growth rate optimality.
+The sign rule and the priority heuristics have very high importance-weighted accuracy, implying that even if there are some choices where they fail to make the growth optimal decision, they still manage to achieve near optimal growth rate.
+That is, they get the important choices right.
 Even though the sign-based heuristic was fairly good at predicting choices, it does not result in an $\eta$-profile that resembles the observational data.
 For the additive case, the apparent $\eta$ is too low  (<0) and for the multiplicative case it is too high (around 1.7). 
-Hence, the sign-based heuristic cannot explain the observed data.
+Hence, the sign-based heuristic cannot explain the observed data. 
+However, the sign-based heuristic combined with avoid-the-worst, produces a profile that is similar to the data in the additive case, but not the multiplicative.
 
+% Sum of ranks
+
+
+% Priority heuristics and variations
+There are 3 variations of the priority heuristic. The first, which is similar to the original rule, but with an optimised tolerance for the cues, gives a similar $\eta$-profile as the data in the additive case, but not in the multiplicative case, where it seems to be too risk-averse.
 In the additive case, the priority heuristic results in a profile that is similar to the data (and to growth rate optimality), peaking around 0.
 However, in the multiplicative case the profile of the no loss version is closer.
 
-\begin{figure}
-    \includegraphics[width=1.0\textwidth]{figures/fig4.png}
-    \label{fig4}
-    \caption{$\eta$-profiles: The profile shows the decision rule accuracy against an expected utility maximizer with a given risk preference (expressed as $\eta$ along the x-axis).
-    The lines mark the mean across all experiment participants and the shared areas represent the central interquartile band (25th–75th percentile).}
-\end{figure}
+% Conclusion from the accucary plots:
+There is a large spread in how well the decision rules approximates the choices across participants.
+
