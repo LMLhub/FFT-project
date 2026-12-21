@@ -14,6 +14,10 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from fft_project.analysis_compare import (
+    eta_figure_layout,
+    plot_eta_profiles,
+    plot_participant_agreement,
+    set_scatter_scale,
     accuracy_table,
     growth_rate_accuracies,
     participant_accuracy_coordinates,
@@ -55,21 +59,34 @@ OBSERVED_CHOICES = ("experiment_a", "experiment_m")
 
 
 def run_experiments(config):
-    """Evaluate each rule once per dynamic and attach the observed choices."""
+    """Evaluate each rule once per dynamic and attach the observed choices to experiment outcomes."""
+
+    # Load the experimental gamble data and the observed choices from the CSV file.
     gambles, observations = prepare_experimental_data(
         PROJECT_ROOT / "data" / "all_active_phase_data.csv"
     )
+
+    # Load the settings for the gamble simulations from the config file.
     simulation = config["gamble_simulation"]
     experiments = []
 
     for column, dynamic in enumerate(DYNAMICS):
+
+        #save suffix (a = additive, m = multiplicative).
         suffix = ("a", "m")[column]
+
+        # retrieve gamble data from gambles.
         gamble_data = gambles[column]
+
+        # save fractal values for current dynamic.
         fractals = simulation[("fractals_add", "fractals_mul")[column]]
+
+        # Add fractal values, tolerance and dynamic as columns in the gamble data DataFrame.
         gamble_data["fractal_values"] = [fractals.copy() for _ in range(len(gamble_data))]
         gamble_data["tol_relative"] = 2
         gamble_data["dynamic"] = dynamic
 
+        # get the FFT ids for the current dynamic and create an Experiment instance.
         fft_ids = [GROWTH_RATE_ID, *(pair[column] for pair in FFT_PAIRS)]
         experiment = Experiment(
             id=f"exp-{suffix}",
@@ -79,19 +96,34 @@ def run_experiments(config):
             gamble_data=gamble_data,
             ffts=[FFT.FFT_registry[fft_id] for fft_id in fft_ids],
         )
+        # Run the experiment with the observed wealth update and attach the observed choices to the results.
         results = experiment.run_experiment(wealth_update="data", random_seed=RANDOM_SEED)
+
+        # Attach the observed choices from the CSV file to the experiment results DataFrame.
         experiment.results = pd.concat([results, observations[column]], axis=1)
         experiments.append(experiment)
 
+    # Return the list of Experiment instances (one list item for each dynamic)
     return experiments
 
 
 def save_accuracy_figure(experiments, path):
+    """Generate and save a figure comparing the accuracy of FFTs against
+    observed choices (x-axis) and against growth rate optimisation (y-axis)."""
+
+    # Create figure with two subplots (one for each dynamic).
     figure, axes = plt.subplots(1, 2, figsize=(10, 6), sharex=True, sharey=True)
+
+    # Loop through each dynamic and plot the accuracy comparison.
     for column, (axis, experiment) in enumerate(zip(axes, experiments)):
+
+        #retrieve the fft id for the observed choices for the current dynamic.
         observed_id = OBSERVED_CHOICES[column]
+
+        # Plot the accuracy comparison for the current dynamic.
+        # Pass the experiment so the plot uses expected agreement.
         plot_participant_accuracy_comparison(
-            experiment.results,
+            experiment,
             [fft.id for fft in experiment.ffts],
             observed_id,
             observed_id,
@@ -102,14 +134,21 @@ def save_accuracy_figure(experiments, path):
             y_label="Growth-rate maximisation",
         )
     figure.subplots_adjust(wspace=0.4, bottom=0.28)
+
+    # save the figure to the specified path with high resolution and tight bounding box.
     figure.savefig(path, dpi=300, bbox_inches="tight")
     plt.close(figure)
 
 
 def save_accuracy_table(experiments, scores_by_dynamic, path):
-    columns = ["fft_id", "acc_min", "acc_max", "acc_mean", "wacc_min",
-               "wacc_max", "wacc_mean", "cacc_min", "cacc_max", "cacc_mean"]
+    """Generate and save a CSV file containing the accuracy of FFTs against
+    observed choices and growth rate optimisation.
+    """
+
+    columns = ["fft_id", "acc_min", "acc_max", "Accuracy against GRO", "wacc_min",
+               "wacc_max", "Weighted Accuracy against GRO", "cacc_min", "cacc_max", "Accuracy against experimental choices"]
     tables = []
+
     for experiment, observed_id in zip(experiments, OBSERVED_CHOICES):
         fft_ids = [fft.id for fft in experiment.ffts] + [observed_id]
         rows = accuracy_table(
@@ -118,48 +157,36 @@ def save_accuracy_table(experiments, scores_by_dynamic, path):
         )
         tables.append(pd.DataFrame(rows, columns=columns).assign(Dynamic=experiment.dynamic))
 
+    # Concatenate and save.
     pd.concat(tables, ignore_index=True).round(2).to_csv(path, index=False)
 
 
 def save_eta_figure(experiments, path):
+    """Save Figure 4 comparing each decision rule under both dynamics.
+    Figure 4 shows the eta profiles for each decision rule and the accuracy against data and growth-rate optimality for each participant.
+    Each row corresponds to one decision rule, with the additive in column 0 and 1 and multiplicative in column 2 and 3."""
+
+    # Define the range of eta values to evaluate in the eta profile (column 0 and 2)
     etas = np.linspace(-1, 5, 31)
-    scatter_scores = [
-        participant_accuracy_coordinates(
-            experiment.results, [pair[column] for pair in FFT_PAIRS],
-            observed_id, observed_id, GROWTH_RATE_ID, runs=RUN,
-        )
-        for column, (experiment, observed_id) in enumerate(zip(experiments, OBSERVED_CHOICES))
-    ]
-    all_scores = np.concatenate([scores for dynamic in scatter_scores for scores in dynamic.values()])
-    lower = min(np.nanmin(all_scores), 0.5)
-    upper = max(np.nanmax(all_scores), 0.5)
-    padding = max(0.005, 0.01 * (upper - lower))
-    accuracy_limits = (max(0, lower - padding), min(1, upper + padding))
-    first_tick = int(np.ceil(10 * accuracy_limits[0]))
-    last_tick = int(np.floor(10 * accuracy_limits[1]))
-    accuracy_ticks = np.arange(first_tick, last_tick + 1) / 10
 
-    row_count = len(FFT_PAIRS)
-    figure = plt.figure(figsize=(11, 2.25 * row_count), layout="constrained")
-    grid = figure.add_gridspec(
-        row_count + 1, 5, height_ratios=[0.18, *([1] * row_count)],
-        width_ratios=[1, 1, 0.18, 1, 1],
-    )
-    plot_columns = (0, 1, 3, 4)
-    axes = np.empty((row_count, len(plot_columns)), dtype=object)
-    for column, grid_column in enumerate(plot_columns):
-        axes[0, column] = figure.add_subplot(grid[1, grid_column])
-        for row in range(1, row_count):
-            axes[row, column] = figure.add_subplot(
-                grid[row + 1, grid_column],
-                sharex=axes[0, column], sharey=axes[0, column],
-            )
-        for axis in axes[:-1, column]:
-            axis.tick_params(labelbottom=False)
+    # Intialise the figure.
+    figure, columns = eta_figure_layout(experiments, row_count=len(FFT_PAIRS))
+    all_scores = []
 
-    for column, experiment in enumerate(experiments):
+    # For each dynamic and each decision rule, calculate participant agreement.
+    for column in range(2):
+        experiment = experiments[column]
         observed_id = OBSERVED_CHOICES[column]
-        fft_ids = [pair[column] for pair in FFT_PAIRS]
+        eta_axes, scatter_axes = columns[column]
+        fft_ids = []
+
+        # save the FFT ids for the current dynamic.
+        for pair in FFT_PAIRS:
+            fft_ids.append(pair[column])
+
+        # Data for column 0 and 2.
+        # Calculate the EUT agreement curves once per dynamic. Every row
+        # reuses the same participant and growth-optimal reference curves.
         profiles = participant_eta_profiles(
             experiment.gamble_data,
             experiment.results,
@@ -167,82 +194,54 @@ def save_eta_figure(experiments, path):
             etas,
             experiment.dynamic,
             run=RUN,
-            random_seed=RANDOM_SEED,
+            half_credit_for_random=True,
         )
 
-        eta_column = 2 * column
-        grid_column = plot_columns[eta_column]
-        heading = figure.add_subplot(grid[0, grid_column:grid_column + 2])
-        heading.set_axis_off()
-        heading.text(
-            0.5, 0.5, experiment.dynamic.capitalize(),
-            ha="center", va="center", fontweight="bold", transform=heading.transAxes,
+        # Data for column 1 and 3.
+        # Use the experiment's accuracy method for both axes so random
+        # fallbacks receive the same half credit as in the table.
+        coordinates = participant_accuracy_coordinates(
+            results=experiment,
+            fft_ids=fft_ids,
+            participant_result_id=observed_id,
+            x_reference_id=observed_id,
+            y_reference_id=GROWTH_RATE_ID,
+            runs=RUN,
         )
-        for axis, fft_id in zip(axes[:, eta_column], fft_ids):
-            curves = [
-                (observed_id, "#404040", "-", "Experimental data"),
-                (GROWTH_RATE_ID, "#404040", "--", "Growth-rate optimal decisions"),
-                (fft_id, "tab:blue", "-", "Row decision rule"),
-            ]
-            for profile_id, color, linestyle, label in curves:
-                mean, lower, upper = profiles[profile_id]
-                band_zorder = 3 if profile_id == fft_id else 1
-                axis.fill_between(
-                    etas, lower, upper, color=color, alpha=0.15, linewidth=0,
-                    zorder=band_zorder,
-                )
-                axis.plot(
-                    etas, mean, color=color, linestyle=linestyle, label=label,
-                    zorder=band_zorder + 1,
-                )
+        all_scores.extend(coordinates.values())
 
-            axis.set_box_aspect(1)
-            axis.set_yticks([0, 0.5, 1])
-            axis.set_ylim(0, 1)
-            axis.grid(axis="y", alpha=0.2)
-
-        axes[0, eta_column].set_title(r"Accuracy: A function of $\eta$", fontsize=9)
-        axes[-1, eta_column].set_xlabel(r"$\eta$")
-        axes[-1, eta_column].set_xlim(-1, 5)
-
-        accuracy_column = eta_column + 1
-        fft_scores = scatter_scores[column]
-        for axis, fft_id in zip(axes[:, accuracy_column], fft_ids):
-            axis.axhline(0.5, color="#666666", linestyle="--", linewidth=0.8, zorder=0)
-            axis.axvline(0.5, color="#666666", linestyle="--", linewidth=0.8, zorder=0)
-            other_scores = [scores for other_id, scores in fft_scores.items() if other_id != fft_id]
-            axis.scatter(
-                *np.concatenate(other_scores).T,
-                color="#a6a6a6", s=9, alpha=0.45, linewidths=0,
+        # Plot the eta profiles and participant agreement scatter plots for each
+        # decision rule in the current dynamic.
+        for row, fft_id in enumerate(fft_ids):
+            plot_eta_profiles(
+                eta_axes[row], etas, profiles, observed_id, fft_id, growth_rate_id=GROWTH_RATE_ID
             )
-            axis.scatter(
-                *fft_scores[fft_id].T, color="tab:blue", s=12, alpha=0.8,
-                linewidths=0, zorder=3,
-            )
-            axis.set_box_aspect(1)
-            axis.grid(alpha=0.2)
+            plot_participant_agreement(scatter_axes[row], coordinates, fft_id)
 
-        axes[0, accuracy_column].set_title(
-            "Accuracy: experimental data\nvs growth rate optimality", fontsize=9,
-        )
-        axes[-1, accuracy_column].set_xlabel("Accuracy against\nexperimental data")
-        axes[-1, accuracy_column].set_xticks(accuracy_ticks)
-        axes[-1, accuracy_column].set_yticks(accuracy_ticks)
-        axes[-1, accuracy_column].set_xlim(accuracy_limits)
-        axes[-1, accuracy_column].set_ylim(accuracy_limits)
-        axes[len(FFT_PAIRS) // 2, accuracy_column].set_ylabel(
-            "Accuracy against growth-rate optimality"
-        )
+            # Label each rule only once, on the far left of the figure.
+            if column == 0:
+                name = FFT.FFT_registry[fft_id].name
+                eta_axes[row].set_ylabel(fill(name, width=22), rotation=0, ha="right",
+                                         va="center", fontsize=9, labelpad=14)
 
-    row_names = [FFT.FFT_registry[fft_id].name for fft_id, _ in FFT_PAIRS]
-    for axis, name in zip(axes[:, 0], row_names):
-        axis.set_ylabel(
-            fill(name, width=22), rotation=0, ha="right", va="center",
-            fontsize=9, labelpad=14,
-        )
+        eta_axes[0].set_title(r"Accuracy: A function of $\eta$", fontsize=9)
+        eta_axes[-1].set_xlabel(r"$\eta$")
+        eta_axes[-1].set_xlim(etas[0], etas[-1])
+        scatter_axes[0].set_title("Accuracy: experimental data\nvs growth rate optimality", fontsize=9)
+        scatter_axes[-1].set_xlabel("Accuracy against\nexperimental data")
+        middle_row = len(fft_ids) // 2
+        scatter_axes[middle_row].set_ylabel("Accuracy against growth-rate optimality")
 
-    handles, labels = axes[0, 0].get_legend_handles_labels()
+    # Set the same scatter scale for both dynamics, based on the combined participant agreement scores.
+    # Both dynamics must be available before choosing the common scatter scale.
+    set_scatter_scale(columns, all_scores)
+
+    # All eta plots use the same three legend entries.
+    additive_eta_axes, _ = columns[0]
+    handles, labels = additive_eta_axes[0].get_legend_handles_labels()
     figure.legend(handles, labels, loc="outside lower center", ncol=2, fontsize=8)
+
+    # Save the figure.
     figure.savefig(path, dpi=300, bbox_inches="tight")
     plt.close(figure)
 
@@ -250,8 +249,8 @@ def save_eta_figure(experiments, path):
 def main():
     args = parse_args()
     setup_logging(args.loglevel)
-    figures = set(args.figs) if args.figs is not None else {"2", "3", "4"}
-    invalid_figures = figures - {"2", "3", "4"}
+    figures = set(args.figs) if args.figs is not None else { "3", "4"}
+    invalid_figures = figures - { "3", "4"}
     if invalid_figures:
         raise ValueError(f"Invalid figure numbers: {invalid_figures}. Choose from 2, 3, and 4.")
 
@@ -265,20 +264,15 @@ def main():
     create_cues_ffts(str(run_directory))
     experiments = run_experiments(config)
 
-    scores_by_dynamic = {}
     if "3" in figures:
+        scores_by_dynamic = {}
         for experiment, observed_id in zip(experiments, OBSERVED_CHOICES):
             fft_ids = [fft.id for fft in experiment.ffts] + [observed_id]
             scores_by_dynamic[experiment.dynamic] = growth_rate_accuracies(experiment, fft_ids, RUN)
-
-    if "2" in figures:
-        path = run_directory / "4-visualizations" / "fig2.png"
-        save_accuracy_figure(experiments, path)
-        logging.info("Saved %s", path)
-    if "3" in figures:
         path = run_directory / "3-analysis" / "accuracy-table.csv"
         save_accuracy_table(experiments, scores_by_dynamic, path)
         logging.info("Saved %s", path)
+
     if "4" in figures:
         path = run_directory / "4-visualizations" / "fig4.png"
         save_eta_figure(experiments, path)

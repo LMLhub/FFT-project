@@ -68,12 +68,10 @@ def eta_choice(
     x_right_up,
     x_right_down,
     rng=None,
+    *,
+    randomize_ties=True,
 ):
-    """
-    Return the side selected by expected isoelastic utility for one gamble.
-
-    If the eta cue does not make a decision, choose randomly like FFT.decide().
-    """
+    """Choose higher expected utility. Return None on ties when scoring expected agreement."""
     #If wealth is less than 0 and dynamics is additive, reset wealth to 1000:
     if wealth + np.min([x_left_up,x_left_down,x_right_up,x_right_down]) <= 0 and dynamic == "additive":
         wealth = 1000
@@ -97,18 +95,15 @@ def eta_choice(
         eta,
     )
 
-    utility_difference = left_utility - right_utility
-    cue_value = abs(utility_difference)
-    
-    if cue_value > 0 and utility_difference > 0:
+    if left_utility > right_utility:
         return "left"
-    if cue_value > 0:
+    if right_utility > left_utility:
         return "right"
-    
-    elif abs(cue_value) < 10**(-20) :
+    if left_utility == right_utility:
+        if not randomize_ties:
+            return None
         return (rng if rng is not None else random).choice(["left", "right"])
-    #Retrun error if no choice could be made
-    
+
     logger.error("Utility couldn't be calculated")
     raise ValueError("Utility couldn't be calculated")
 
@@ -318,9 +313,14 @@ def etas_compare_by_participant(
 
 
 def participant_eta_profiles(
-    gamble_data, results, fft_ids, etas, dynamic, run=1, random_seed=None
+    gamble_data, results, fft_ids, etas, dynamic, run=1, random_seed=None,
+    half_credit_for_random=False
 ):
-    """Return (mean, 25th percentile, 75th percentile) curves for each FFT."""
+    """Return participant mean and quartile curves, excluding missing choices.
+
+    With half_credit_for_random, FFT fallbacks and EUT ties each earn 0.5
+    regardless of the seed. Otherwise score the realised choices.
+    """
     import pandas as pd
 
     _validate_gamble_data(gamble_data)
@@ -344,15 +344,24 @@ def participant_eta_profiles(
         else:
             trials = list(zip(wealth, payoffs))
             eta_decisions = np.array([
-                [eta_choice(eta, dynamic, starting_wealth, *trial, rng=rng)
+                [eta_choice(eta, dynamic, starting_wealth, *trial, rng=rng,
+                            randomize_ties=not half_credit_for_random)
                  for starting_wealth, trial in trials]
                 for eta in etas
             ]).T
             decisions_by_wealth.append((wealth, eta_decisions))
 
-        matches = eta_decisions == choices.to_numpy(dtype=str, na_value="")[:, None]
+        # Rows are trials and columns are eta values. A tie is an independent
+        # fair draw, whereas an absent participant response must be excluded.
+        sides = choices.to_numpy(dtype=str, na_value="")
+        matches = (eta_decisions == sides[:, None]).astype(float)
+        if half_credit_for_random:
+            fallback = Experiment.random_choices(results, fft_id, run).loc[gamble_data.index]
+            matches[fallback.to_numpy(dtype=bool), :] = 0.5
+            matches[pd.isna(eta_decisions)] = 0.5
+        matches[choices.isna().to_numpy(), :] = np.nan
         participant_accuracies = pd.DataFrame(matches).groupby(participant_ids).mean()
-        lower, upper = np.percentile(participant_accuracies, [25, 75], axis=0)
+        lower, upper = np.nanpercentile(participant_accuracies, [25, 75], axis=0)
         profiles[fft_id] = (participant_accuracies.mean().to_numpy(), lower, upper)
 
     return profiles
@@ -625,26 +634,158 @@ def plot_participant_accuracy_gamma_scatter(
 def participant_accuracy_coordinates(
     results, fft_ids, participant_result_id, x_reference_id, y_reference_id, runs=1
 ):
-    """Return one array of (x, y) reference agreement scores per FFT."""
+    """Return an (x, y) agreement array per FFT, in order of first participant appearance.
+
+    Pass an Experiment for expected agreement or a results DataFrame for
+    realised agreement. Each axis uses trials with both choices. A participant with
+    no comparable trials on that axis gets NaN.
+    """
+    if isinstance(results, Experiment):
+        # Workstream 1 uses the same scoring as the accuracy table.
+        experiment = results
+        coordinates = {}
+        for fft_id in fft_ids:
+            x = experiment.accuracy(fft_id, x_reference_id, runs, half_credit_for_random=True)
+            y = experiment.accuracy(fft_id, y_reference_id, runs, half_credit_for_random=True)
+            coordinates[fft_id] = np.column_stack((x, y))
+        return coordinates
+
+    # Older callers supply only a results dataframe and score realised choices.
     participant_ids = results[(participant_result_id, runs, "participant_id")]
-    participants = participant_ids.dropna().unique()
-    reference_choices = [
-        _result_series(results, reference_id, runs, "selected_side")
-        for reference_id in (x_reference_id, y_reference_id)
-    ]
+    participant_order = participant_ids.dropna().unique()
+
+    # Retrieve the reference choices for the same run on both axes.
+    x_choices = _result_series(results, x_reference_id, runs, "selected_side")
+    y_choices = _result_series(results, y_reference_id, runs, "selected_side")
+
+    def agreement_by_participant(choices, reference):
+        """Return the fraction of matching choices for each participant, excluding trials where either choice is missing."""
+        both_answered = choices.notna() & reference.notna()
+        matches = (choices == reference).where(both_answered)
+        agreement = matches.groupby(participant_ids, sort=False).mean()
+        return agreement.reindex(participant_order).to_numpy(dtype=float, na_value=np.nan)
 
     coordinates = {}
+
+    # For each FFT, calculate the agreement with both reference choices and store the coordinates.
     for fft_id in fft_ids:
         choices = _result_series(results, fft_id, runs, "selected_side")
-        scores = []
-        for reference in reference_choices:
-            valid = choices.notna() & reference.notna()
-            matches = (choices == reference).where(valid)
-            accuracy = matches.groupby(participant_ids, sort=False).mean()
-            scores.append(accuracy.reindex(participants).to_numpy(dtype=float, na_value=np.nan))
-        coordinates[fft_id] = np.column_stack(scores)
+        x = agreement_by_participant(choices, x_choices)
+        y = agreement_by_participant(choices, y_choices)
+        coordinates[fft_id] = np.column_stack((x, y))
 
+    # Return the coordinates dictionary, where each key is an FFT ID and the value is a 2D array of (x, y) agreement coordinates for each participant.
     return coordinates
+
+def eta_figure_layout(experiments, row_count):
+    """Create one row per rule, with an eta plot and a scatter plot per dynamic."""
+    import matplotlib.pyplot as plt
+
+    figure = plt.figure(figsize=(11, 2.25 * row_count), layout="constrained")
+
+    # The top row holds the two headings. Grid column 2 is a gap between dynamics.
+    grid = figure.add_gridspec(
+        row_count + 1, 5,
+        height_ratios=[0.18] + [1] * row_count,
+        width_ratios=[1, 1, 0.18, 1, 1],
+    )
+
+    def make_column(grid_column):
+        # Share the scale down the column and show x labels only on the last row.
+        axes = []
+        first_axis = None
+        for row in range(1, row_count + 1):
+            axis = figure.add_subplot(grid[row, grid_column], sharex=first_axis, sharey=first_axis)
+            if row == 1:
+                first_axis = axis
+            if row < row_count:
+                axis.tick_params(labelbottom=False)
+            axis.set_box_aspect(1)
+            axes.append(axis)
+        return axes
+
+    columns = []
+    for experiment, first_column in zip(experiments, (0, 3)):
+        eta_axes = make_column(first_column)
+        scatter_axes = make_column(first_column + 1)
+        columns.append((eta_axes, scatter_axes))
+
+        # One heading spans both columns for this dynamic.
+        heading = figure.add_subplot(grid[0, first_column:first_column + 2])
+        heading.set_axis_off()
+        heading.text(0.5, 0.5, experiment.dynamic.capitalize(), ha="center",
+                     va="center", fontweight="bold", transform=heading.transAxes)
+
+    return figure, columns
+
+
+def plot_eta_profiles(axis, etas, profiles, observed_id, fft_id, growth_rate_id):
+    """Compare three sets of choices with EUT agents over the same eta range."""
+    # The line is mean agreement across participants. The shaded band spans
+    # the 25th to 75th percentiles of participant agreement at each eta.
+    curves = [
+        (observed_id, "#404040", "-", "Experimental data"),
+        (growth_rate_id, "#404040", "--", "Growth-rate optimal decisions"),
+        (fft_id, "tab:blue", "-", "Row decision rule"),
+    ]
+    for profile_id, color, linestyle, label in curves:
+        mean, lower, upper = profiles[profile_id]
+        # Draw this row's rule above the two reference curves.
+        band_order = 3 if profile_id == fft_id else 1
+        axis.fill_between(etas, lower, upper, color=color, alpha=0.15, linewidth=0,
+                          zorder=band_order)
+        axis.plot(etas, mean, color=color, linestyle=linestyle, label=label,
+                  zorder=band_order + 1)
+
+    axis.set_yticks([0, 0.5, 1])
+    axis.set_ylim(0, 1)
+    axis.grid(axis="y", alpha=0.2)
+
+
+def plot_participant_agreement(axis, coordinates, fft_id):
+    """Highlight one rule's participants in blue against the other rules in grey."""
+    # Each point is one participant. The dashed lines mark 50% agreement.
+    axis.axhline(0.5, color="#666666", linestyle="--", linewidth=0.8, zorder=0)
+    axis.axvline(0.5, color="#666666", linestyle="--", linewidth=0.8, zorder=0)
+
+    other_rules = []
+    for rule_id, scores in coordinates.items():
+        if rule_id != fft_id:
+            other_rules.append(scores)
+
+    if other_rules:
+        background = np.concatenate(other_rules)
+        axis.scatter(background[:, 0], background[:, 1], color="#a6a6a6",
+                     s=9, alpha=0.45, linewidths=0)
+
+    participant_agreement = coordinates[fft_id][:, 0]
+    growth_agreement = coordinates[fft_id][:, 1]
+    axis.scatter(participant_agreement, growth_agreement, color="tab:blue",
+                 s=12, alpha=0.8, linewidths=0, zorder=3)
+    axis.grid(alpha=0.2)
+
+
+def set_scatter_scale(columns, all_scores):
+    """Use the same limits on both axes for every rule and both dynamics."""
+    # Include the 50% reference lines and leave a small margin around the dots.
+    scores = np.concatenate(all_scores)
+    lower = min(np.nanmin(scores), 0.5)
+    upper = max(np.nanmax(scores), 0.5)
+    padding = max(0.005, 0.01 * (upper - lower))
+    limits = (max(0, lower - padding), min(1, upper + padding))
+
+    # Place ticks every ten percentage points inside the visible range.
+    first_tick = int(np.ceil(10 * limits[0]))
+    last_tick = int(np.floor(10 * limits[1]))
+    ticks = np.arange(first_tick, last_tick + 1) / 10
+
+    for _, scatter_axes in columns:
+        # All rows share axes, so setting the bottom panel updates the column.
+        bottom = scatter_axes[-1]
+        bottom.set_xticks(ticks)
+        bottom.set_yticks(ticks)
+        bottom.set_xlim(limits)
+        bottom.set_ylim(limits)
 
 
 def plot_participant_accuracy_comparison(
@@ -664,7 +805,9 @@ def plot_participant_accuracy_comparison(
 
     Parameters
     ----------
-    results : pandas.DataFrame
+    results : Experiment or pandas.DataFrame
+        An Experiment scores random fallbacks with half credit. A dataframe
+        keeps the legacy realised-choice comparison.
         Trial results with column keys (strategy_id, run_number, field).
         Each plotted strategy and reference must have a "selected_side" field.
     fft_ids : iterable of str
@@ -706,50 +849,18 @@ def plot_participant_accuracy_comparison(
     if ax is None:
         _, ax = plt.subplots()
 
-    # Retrieve the unique participant ids from the results data
-    participant_ids = results[(participant_result_id, runs, "participant_id")]
-    participants = participant_ids.dropna().unique()
+    coordinates = participant_accuracy_coordinates(
+        results, fft_ids, participant_result_id, x_reference_id, y_reference_id, runs
+    )
     colours = plt.get_cmap("tab10")
-
-    for fft_number, fft_id in enumerate(fft_ids):
-        aggregate_accuracies = []
-        for participant_number, participant_id in enumerate(participants):
-            participant_results = results.loc[participant_ids == participant_id]
-            fft_choices = participant_results[(fft_id, runs, "selected_side")]
-
-            accuracies = []
-            for reference_id in (x_reference_id, y_reference_id):
-                reference_choices = participant_results[
-                    (reference_id, runs, "selected_side")
-                ]
-                valid_rows = fft_choices.notna() & reference_choices.notna()
-                accuracies.append(
-                    (fft_choices[valid_rows] == reference_choices[valid_rows]).mean()
-                )
-                    
-            if aggregate == True:
-                aggregate_accuracies.append(accuracies)
-            else:
-                ax.scatter(
-                    accuracies[0],
-                    accuracies[1],
-                    color=colours(fft_number % 10),
-                    marker=".",
-                    alpha=0.75,
-                    label=fft_id if participant_number == 0 else None,
-                )
-            
-        if aggregate == True:
-            aggregate_accuracies_mean = np.mean(aggregate_accuracies, axis = 0)
-            ax.scatter(
-                aggregate_accuracies_mean[0],
-                aggregate_accuracies_mean[1],
-                color=colours(fft_number % 10),
-                marker="+",
-                s = 50,
-                alpha=1,
-                label=fft_id,
-                )    
+    for number, (fft_id, scores) in enumerate(coordinates.items()):
+        if aggregate:
+            scores = np.nanmean(scores, axis=0, keepdims=True)
+        ax.scatter(
+            scores[:, 0], scores[:, 1], color=colours(number % 10),
+            marker="+" if aggregate else ".", s=50 if aggregate else None,
+            alpha=1 if aggregate else 0.75, label=fft_id,
+        )
 
     ax.set_xlabel(x_label or f"Accuracy against {x_reference_id}")
     ax.set_ylabel(y_label or f"Accuracy against {y_reference_id}")
@@ -1024,8 +1135,9 @@ def growth_rate_accuracies(experiment, fft_ids, run_no):
     """Return unweighted and importance-weighted participant scores by FFT."""
     return {
         fft_id: (
-            experiment.accuracy(fft_id, "fft_gr", run_no),
-            experiment.accuracy(fft_id, "fft_gr", run_no, importance_weighted=True),
+            experiment.accuracy(fft_id, "fft_gr", run_no, half_credit_for_random=True),
+            experiment.accuracy(fft_id, "fft_gr", run_no, importance_weighted=True,
+                                half_credit_for_random=True),
         )
         for fft_id in fft_ids
     }
@@ -1039,23 +1151,21 @@ def accuracy_table(experiment, fft_ids, run_no, choice_name, *, growth_scores=No
     results = []
     for fft_id in fft_ids:
         accuracies, accuracies_weighted = growth_scores[fft_id]
-        acc_min = np.min(accuracies)
-        acc_max = np.max(accuracies)
-        acc_mean = np.mean(accuracies)
+        acc_min = np.nanmin(accuracies)
+        acc_max = np.nanmax(accuracies)
+        acc_mean = np.nanmean(accuracies)
 
-        wacc_min = np.min(accuracies_weighted)
-        wacc_max = np.max(accuracies_weighted)
-        wacc_mean = np.mean(accuracies_weighted)
+        wacc_min = np.nanmin(accuracies_weighted)
+        wacc_max = np.nanmax(accuracies_weighted)
+        wacc_mean = np.nanmean(accuracies_weighted)
 
-        accuracies_choices = experiment.accuracy(fft_id,
-                            choice_name,
-                            run_no,
-                            importance_weighted = False,
-                            half_credit_for_random = True)
+        accuracies_choices = experiment.accuracy(
+            fft_id, choice_name, run_no, half_credit_for_random=True
+        )
 
-        cacc_min = np.min(accuracies_choices)
-        cacc_max = np.max(accuracies_choices)
-        cacc_mean = np.mean(accuracies_choices)
+        cacc_min = np.nanmin(accuracies_choices)
+        cacc_max = np.nanmax(accuracies_choices)
+        cacc_mean = np.nanmean(accuracies_choices)
                 
         results.append([fft_id, acc_min, acc_max, acc_mean, wacc_min, wacc_max, wacc_mean, cacc_min, cacc_max, cacc_mean ])
     return results
